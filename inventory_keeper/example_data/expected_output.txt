@@ -13,7 +13,7 @@
   cand32  ① 能補滿格子  分數 4.01
   cand24  ① 能補滿格子  分數 3.91
 
-【combo 影響】（過去三個月同 region/delay 已繳的 alpha 等權組合，最近兩年 Sharpe；近似 Final Factor 的算法）
+【combo 影響】（過去三個月同 region/delay 已繳的 alpha 等權組合，回測期最後兩年的 Sharpe；近似 Final Factor 的算法，只看前後變化）
   cand29  USA/D1：combo 38 支，Sharpe 6.86 → 6.87（+0.01）
   cand21  GLB/D1：combo 22 支，Sharpe 4.71 → 4.83（+0.12）
   cand33  USA/D1：combo 38 支，Sharpe 6.86 → 6.94（+0.09）

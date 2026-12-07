@@ -291,6 +291,7 @@ python keeper.py --config config.json --data my_data
 
 | 版本 | 日期 | 內容 |
 |---|---|---|
+| v1.2.1 | 2026-12-07 | 更正 combo 說明：Sharpe 是回測 PnL 最後兩年（不是最近兩年），回測加上 alpha 本來就挑過，絕對值偏高，只看加進去前後的變化。 |
 | v1.2 | 2026-12-07 | 依 12/01 Office Hour 講者（錄音逐字稿）對囤貨婆的建議：Final Factor 看過去三個月同 region/delay 的 combo，所以多抓過去 90 天已繳的 alpha，算每支候選加進 combo 前後的 Sharpe 變化；combo 變差或幫助明顯較少時標成【需要判斷】交給 agent 權衡。安檢門依講者「用 script 做比較好、注意 token 效率」：判斷全由 script，AI 只在 BLOCKED 時修正，只讀 script 給的幾行。並更正 v1.1 的引用：結構檢查與 dataset 筆記是借用同場給 Alpha Tailor 的建議。 |
 | v1.1 | 2026-12-07 | 依 12/01 Office Hour 建議改版。安檢門：結構檢查（回看天數、分組參數、densify）、欄位不存在時附最像的 3 個讓 agent 修正、以 dataset 為單位的筆記（`notes.py`），並同步作者正式系統 11/25～12/01 新規則（GLB 重運算、Power Pool 上限提醒）與效能修正。囤貨婆：規則分不出高下的地方標成【需要判斷】，附上數字交給 agent 決定。 |
 | v1.0 | 2026-11-25 | 第一版。規則對應作者正式系統 2026-11-24 的版本（入庫規則、繳交排序、margin 加減分、模擬前檢查），並逐項比對過結果一致。 |

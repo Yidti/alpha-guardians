@@ -202,7 +202,7 @@ def align(series: list):
 
 def combo_impact(cand, mates: list, window: int) -> dict:
     """12/01 Office Hour 的建議：Genius 的 Final Factor 是拿過去三個月、同一個 region/delay 繳的 alpha 組成 combo 來算。
-    這裡用近似：combo＝那些 alpha 每日損益的等權平均；比較「加進這支」前後，最近 window 天的年化 Sharpe。
+    這裡用近似：combo＝那些 alpha 每日損益的等權平均；比較「加進這支」前後，回測 PnL 最後 window 天的年化 Sharpe（是回測、alpha 又是挑過的，絕對值偏高，只看變化）。
     平台正式公式沒有公開，所以只當作判斷參考。回 {n_book, sharpe_before, sharpe_after, delta, days}。"""
     if not mates:
         return {"n_book": 0, "sharpe_before": None, "sharpe_after": ann_sharpe(align([cand])[0][-window:]),
@@ -500,7 +500,7 @@ def report(out: dict, order: list, n: int, rs: dict, cfg: dict, dp=None) -> str:
             L.append(f"  {d['alpha_id']}  {P_LABEL[d['priority']]}  分數 {d['score']:.2f}")
     shown = [d for d in order[:n + 5] if d.get("combo")]
     if shown:
-        L.append("\n【combo 影響】（過去三個月同 region/delay 已繳的 alpha 等權組合，最近兩年 Sharpe；近似 Final Factor 的算法）")
+        L.append("\n【combo 影響】（過去三個月同 region/delay 已繳的 alpha 等權組合，回測期最後兩年的 Sharpe；近似 Final Factor 的算法，只看前後變化）")
         for d in shown:
             c = d["combo"]
             if c.get("delta") is None:

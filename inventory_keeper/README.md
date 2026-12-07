@@ -21,7 +21,7 @@ v1.2 照做：
 
 - `brain_export.py` 多抓**過去 90 天已繳的 alpha**（`--book-days 90`）和它們的每日 PnL，寫成 `book.json`。
 - `keeper.py` 對每支候選算 **combo 影響**：同 region/delay 已繳的 alpha 每日損益等權平均＝combo，
-  比較加進這支前後、最近兩年的年化 Sharpe。輸出多一段【combo 影響】。
+  比較加進這支前後、回測 PnL 最後兩年的年化 Sharpe。輸出多一段【combo 影響】。
 - 新增兩種【需要判斷】：
   - **combo 變差**：今天要繳的某支會讓 combo Sharpe 下降 → 列出排隊中會讓 combo 變好的替代人選。
   - **combo 取捨**：今天要繳的某支對 combo 幫助，比排隊中最好的少 `combo.tradeoff`（預設 0.1）以上
@@ -33,7 +33,7 @@ v1.2 照做：
 範例資料跑出來的【需要判斷】第 2 條：`cand29` 照規則排第一（繳了 USA/D1/INSIDERS 剛好滿 3 支），但它對 USA combo（38 支）
 只 +0.01；排隊中的 `cand11` 有 +0.23。這就是要 agent 依數字取捨的地方。
 
-> ⚠️ 這是**近似**：平台 Final Factor 的正式公式沒有公開（權重、期間、是否用 OS 都不確定），這裡用等權、最近 504 天。
+> ⚠️ 這是**近似**：平台 Final Factor 的正式公式沒有公開（權重、期間、是否用 OS 都不確定），這裡用等權、回測 PnL 最後 504 天（絕對值偏高，只看前後變化）。
 > 只拿來當判斷參考，不當門檻。
 
 ## v1.1 新增（2026-12-07，依 12/01 Office Hour 的建議）
@@ -180,7 +180,7 @@ python keeper.py --config config.json --data my_data
 
 ## 已知限制
 
-- **combo 影響是近似值**：Final Factor 的正式公式沒有公開；這裡用等權平均、最近 504 個交易日。範例資料的 PnL 沒有日期，是尾端對齊算的；用 `brain_export.py` 匯出的有日期，會按日期對齊。
+- **combo 影響是近似值**：Final Factor 的正式公式沒有公開；這裡用等權平均、回測 PnL 最後 504 個交易日（回測加上 alpha 本來就是挑過的，combo Sharpe 絕對值會偏高，只看加進去前後的變化）。範例資料的 PnL 沒有日期，是尾端對齊算的；用 `brain_export.py` 匯出的有日期，會按日期對齊。
 
 - 平台 /check 還在算時會回空白：匯出程式會標 PENDING，囤貨婆先不收它，晚點重匯出就好（實測 11/25 三支裡有兩支遇到）。
 - 相關性要有每日 PnL 才算得出來；少於 60 個共同交易日的配對當作「不知道」，那支會先不入庫。
