@@ -55,7 +55,18 @@ def _rows(data):
     return list(data.values()) if isinstance(data, dict) else []
 
 
+_CATALOG_CACHE = {}
+
+
 def load_catalog(data_dir, region, universe, delay):
+    """同一份清單只讀一次（一行一個表達式時，原本每行都重讀幾萬個欄位）。"""
+    key = (str(data_dir), region, universe, delay)
+    if key not in _CATALOG_CACHE:
+        _CATALOG_CACHE[key] = _load_catalog(data_dir, region, universe, delay)
+    return _CATALOG_CACHE[key]
+
+
+def _load_catalog(data_dir, region, universe, delay):
     """Field ids, operator names and recently removed fields for one scope.
     Falls back to every synced universe of the region when the exact one is not tracked."""
     data_dir = Path(data_dir)
@@ -92,13 +103,225 @@ def load_catalog(data_dir, region, universe, delay):
                 for name in entry.get('added', []):
                     removed.pop(name, None)
     # VECTOR fields (per the synced JSON) must be reduced with a vec_* operator before anything else.
-    vectors = set()
+    # v1.1：同時記下每個欄位的型別（MATRIX／VECTOR／GROUP）和所屬 dataset，給結構檢查與 dataset 筆記用。
+    vectors, ftype, fdataset = set(), {}, {}
     for stem in stems:
         for r in _rows(_load(data_dir / f'{stem}.json')) if (data_dir / f'{stem}.json').exists() else []:
-            if isinstance(r, dict) and str(r.get('type') or '').upper() == 'VECTOR' and r.get('id'):
+            if not (isinstance(r, dict) and r.get('id')):
+                continue
+            t = str(r.get('type') or '').upper()
+            ftype[r['id']] = t
+            ds = r.get('dataset')
+            fdataset[r['id']] = ds.get('id') if isinstance(ds, dict) else ds
+            if t == 'VECTOR':
                 vectors.add(r['id'])
+    params = {r['name']: parse_params(r.get('definition'), r.get('name')) for r in op_rows if r.get('name')}
     return {'fields': fields, 'ops': ops, 'removed': removed, 'sources': stems,
-            'exact_universe': stems == [exact], 'vectors': vectors, 'arity': arity}
+            'exact_universe': stems == [exact], 'vectors': vectors, 'arity': arity,
+            'ftype': ftype, 'fdataset': fdataset, 'params': params}
+
+
+def parse_params(definition, name=None):
+    """definition `group_rank(x, group)`／`ts_backfill(x,lookback = d, k=1)` → 每個位置參數的「角色」：
+    'd'＝回看天數、'group'＝分組，其他回 None。解析不出來回 []（不檢查，不猜）。"""
+    if not isinstance(definition, str):
+        return []
+    m = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)', definition)
+    if not m or (name and m.group(1) != name):
+        return []
+    roles = []
+    for part in m.group(2).split(','):
+        part = part.strip()
+        if not part or part.startswith('..'):
+            break
+        key, _, val = part.partition('=')
+        token = (val or key).strip().lower()
+        roles.append('d' if token == 'd' else 'group' if token == 'group' else None)
+    return roles
+
+
+def call_args(expr):
+    """[(operator, [位置參數字串...])]，含巢狀呼叫；keyword 參數（x=…）略過。"""
+    text = re.sub(r'"[^"]*"|\'[^\']*\'', ' ', expr)
+    out = []
+    for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\(', text):
+        depth, cur, args = 1, '', []
+        for ch in text[m.end():]:
+            if ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+                if depth == 0:
+                    break
+            if depth == 1 and ch == ',':
+                args.append(cur.strip())
+                cur = ''
+            else:
+                cur += ch
+        if depth == 0:
+            if cur.strip():
+                args.append(cur.strip())
+            out.append((m.group(1), args))
+    return out
+
+
+def positional(args):
+    """去掉 keyword 參數（x=…），只留位置參數。"""
+    return [a for a in args if not re.match(r'^[A-Za-z_]\w*\s*=(?!=)', a)]
+
+
+# ── v1.1：同步作者正式系統 11/25～12/01 新增的規則 ─────────────────────────────
+# GLB 運算太重會回「took too much resource」整批白跑（2026-11-17 實測；12/01 一批 127 支出錯）。
+# GBR 不套用：12/01 GBR 成功跑完的 181 支全部用了 >120 的窗口，套用會錯擋好 alpha。可用 --config 改。
+HEAVY_DEFAULT = {'regions': ['GLB'], 'max_window': 120, 'max_legs': 4, 'banned_ops': ['ts_regression']}
+WINDOW_OPS = re.compile(r'^(ts_[A-Za-z0-9_]*|av_diff)$')
+PP_EXEMPT_OPS = {'ts_backfill', 'group_backfill'}
+PP_MAX_OPS, PP_MAX_FIELDS = 8, 3
+
+
+def heavy_region_problems(exprs, region, heavy=None):
+    """設定的重運算區（預設 GLB）：禁用運算子、ts 窗口上限、腿數（不同資料欄位）上限 → BLOCKED。"""
+    h = heavy or HEAVY_DEFAULT
+    region = str(region or '').upper()
+    if region not in [r.upper() for r in h.get('regions', [])]:
+        return []
+    banned, windows, legs = set(), {}, 0
+    for expr in exprs:
+        if PLACEHOLDER.search(expr):
+            continue
+        for op, args in call_args(expr):
+            if op in h.get('banned_ops', []):
+                banned.add(op)
+            if WINDOW_OPS.match(op):
+                for arg in args[1:]:
+                    m = re.fullmatch(r'(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?(\d+)', arg)
+                    if m and int(m.group(1)) > h['max_window']:
+                        windows[op] = max(windows.get(op, 0), int(m.group(1)))
+        legs = max(legs, len(analyse(expr)[1]))
+    out = []
+    for op in sorted(banned):
+        out.append({'kind': 'heavy_region_op', 'name': op,
+                    'detail': f'{region} 用 {op} 運算太重，平台常回「took too much resource」整批白跑；{region} 不要用 {op}'})
+    for op, w in sorted(windows.items()):
+        out.append({'kind': 'heavy_region_window', 'name': op,
+                    'detail': f"{region} 的 {op} 窗口用到 {w} 天，上限 {h['max_window']}；窗口太長會運算太重而出錯"})
+    if legs > h['max_legs']:
+        out.append({'kind': 'heavy_region_legs', 'name': f'{legs} 條腿',
+                    'detail': f"{region} 一支 alpha 用了 {legs} 個不同資料欄位，上限 {h['max_legs']}；腿太多會運算太重而出錯"})
+    return out
+
+
+def pp_shape(expr):
+    """(operator 數, 資料欄位) 照 Power Pool 的算法：每個呼叫和 +-*/ 都算、重複也算；ts_backfill／group_backfill 不算。"""
+    text = re.sub(r'/\*.*?\*/', ' ', expr, flags=re.S)
+    text = re.sub(r'(#|//)[^\n]*', ' ', text)
+    text = re.sub(r'"[^"]*"|\'[^\']*\'', ' ', text)
+    calls = sum(1 for name, _ in call_arities(text) if name not in PP_EXEMPT_OPS)
+    text = re.sub(r'(?<=\d)[eE]-', 'e', text)
+    arithmetic = len(re.findall(r'[+*/]', text)) + len(re.findall(r'(?<=[\w)])\s*-', text))
+    return calls + arithmetic, analyse(text)[1]
+
+
+def pp_shape_warnings(exprs, setting):
+    """ASI 或 Power Pool 家族 neutralization：超過 PP 上限（≤8 operator／≤3 欄位）、ASI 用 STATISTICAL 的提醒。只提醒。"""
+    region = str(setting.get('region') or '').upper()
+    neut = str(setting.get('neutralization') or '').upper()
+    if region != 'ASI' and neut not in PP_NEUTRALIZATIONS:
+        return []
+    out = []
+    shapes = [pp_shape(e) for e in exprs if not PLACEHOLDER.search(e)]
+    if shapes:
+        ops = max(s[0] for s in shapes)
+        fields = max(len(s[1]) for s in shapes)
+        if ops > PP_MAX_OPS or fields > PP_MAX_FIELDS:
+            out.append(f'要走 Power Pool 的話超過上限：最多 {ops} 個 operator（上限 {PP_MAX_OPS}，ts_backfill／group_backfill 不算、'
+                       f'重複也算、+-*/ 也算）、{fields} 個欄位（上限 {PP_MAX_FIELDS}）')
+    if region == 'ASI' and neut == 'STATISTICAL':
+        out.append('ASI 用 STATISTICAL 常讓 Robust Universe（子集要保留 ≥90% Sharpe 與 Returns）FAIL，官方手冊建議先用 SLOW 或 COUNTRY')
+    return out
+
+
+def note_field_problems(fields_used, catalog, notes):
+    """dataset 筆記裡標了 block 的欄位 → BLOCKED（例如資料只有一年、Sharpe 會假高）；
+    標了 warn 的 dataset，用到它任何欄位就提醒。筆記由 agent 依實際模擬結果寫，附依據。"""
+    problems, warnings = [], []
+    for field in sorted(fields_used):
+        ds = catalog['fdataset'].get(field) or ''
+        for it in (notes or {}).get(ds, []):
+            if it.get('level') == 'block' and field in (it.get('fields') or []):
+                problems.append({'kind': 'dataset_note_block', 'name': field,
+                                 'detail': f"{it.get('note')}（{ds} 筆記；依據：{it.get('evidence', '')}）"})
+    return problems, warnings
+
+
+def structure_problems(expr, catalog, assigned=()):
+    """v1.1 結構檢查（12/01 Office Hour：用運算子知識讓 expression 有正式結構，不只是語法正確）。
+    只擋「一定錯」的：回看天數 d 放了欄位或小數／負數、group 參數放了一般數值欄位。
+    變數（x = …）和其他呼叫的回傳值無法判斷型別，不擋。"""
+    problems = []
+    ftype = catalog.get('ftype', {})
+
+    def is_group(a):
+        """True＝一定是分組；False＝一定是數值；None＝看不出來（不擋）。"""
+        a = a.strip()
+        if a.lower() in GROUPING or ftype.get(a) == 'GROUP' or re.match(r'^(bucket|densify|group_[a-z_]*coalesce)\s*\(', a):
+            return True
+        if ftype.get(a) in ('MATRIX', 'VECTOR'):
+            return False
+        if a in var_kind:
+            return var_kind[a]
+        if re.match(r'^[A-Za-z_]\w*\s*\(', a) or re.search(r'[-+*/]', a):
+            return False            # 其他運算的結果是數值
+        return None
+
+    # 變數型別：x = bucket(...)／subindustry → 分組；x = 其他運算 → 數值
+    var_kind = {}
+    for name, rhs in re.findall(r'\b([A-Za-z_]\w*)\s*=(?!=)\s*([^;]+)', expr):
+        var_kind[name] = is_group(rhs)
+    for op, args in call_args(expr):
+        if op == 'densify' and args and is_group(args[0]) is False:
+            problems.append({'kind': 'group_not_group_field', 'name': op,
+                             'detail': f'densify 只收分組（subindustry、GROUP 型欄位或 bucket(...)），這裡放的 {args[0].strip()[:40]} 是數值；'
+                                       '平台會回 Incompatible unit（expected Group）'})
+        roles = catalog.get('params', {}).get(op) or []
+        for role, arg in zip(roles, positional(args)):
+            a = arg.strip()
+            if role == 'd':
+                if a in catalog['fields']:
+                    problems.append({'kind': 'window_not_number', 'name': op,
+                                     'detail': f'{op} 的回看天數放了欄位 {a}；這個位置要整數（例如 20）'})
+                elif re.fullmatch(r'-?\d+\.\d+', a) or re.fullmatch(r'-\d+', a) or a == '0':
+                    problems.append({'kind': 'window_not_number', 'name': op,
+                                     'detail': f'{op} 的回看天數是 {a}；要正整數'})
+            elif role == 'group':
+                t = ftype.get(a)
+                if t in ('MATRIX', 'VECTOR') and a not in assigned:
+                    problems.append({'kind': 'group_not_group_field', 'name': op,
+                                     'detail': f'{op} 的分組參數放了 {t} 欄位 {a}；要放分組（subindustry、sector…、'
+                                               f'GROUP 型欄位，或用 bucket(rank({a}), …) 先切組）'})
+                elif a in var_kind and var_kind[a] is False:
+                    problems.append({'kind': 'group_not_group_field', 'name': op,
+                                     'detail': f'{op} 的分組參數放了變數 {a}，但它是數值運算的結果；要放分組或 bucket(...)'})
+    return problems
+
+
+def suggest_fields(name, catalog, n=3):
+    """欄位不存在時，從清單找最像的：同一個前綴（多半是同 dataset）優先。給 agent 自動修正用。"""
+    import difflib
+    fields = catalog['fields']
+    prefix = name.split('_')[0] + '_'
+    same = [f for f in fields if f.startswith(prefix)]
+    picks = difflib.get_close_matches(name, same, n=n, cutoff=0.6) if same else []
+    if len(picks) < n:
+        picks += [f for f in difflib.get_close_matches(name, fields, n=n, cutoff=0.75) if f not in picks]
+    return picks[:n]
+
+
+def load_notes(path):
+    """dataset 筆記（12/01 Office Hour：資料清理邏輯要以 dataset 為單位記錄）。
+    {"dataset_id": [{"note": "...", "evidence": "...", "added": "YYYY-MM-DD"}]}；沒有檔案就是空的。"""
+    data = _load(path) if path else None
+    return data if isinstance(data, dict) else {}
 
 
 def parse_arity(definition, name=None):
@@ -276,7 +499,7 @@ def _result(ok, problems, warnings, fields=0, ops=0, catalog=()):
 
 
 
-def check(template, setting, data_dir, halted=None):
+def check(template, setting, data_dir, halted=None, notes=None, heavy=None):
     """template：{'template': ..., 'gene_pool': {...}} 或 {'seeds': [{'expression': ...}]}。
     setting：{'region','universe','delay','neutralization'}。回 {'ok': True/False/None, 'problems', 'warnings', 'checked'}。"""
     region, universe = setting.get('region'), setting.get('universe')
@@ -287,14 +510,19 @@ def check(template, setting, data_dir, halted=None):
         return _result(None, [], ['Python template（@alpha），目前只檢查 FastExpr'])
     catalog = load_catalog(data_dir, region, universe, delay)
     if not catalog['sources'] or not catalog['ops']:
-        return _result(None, [], [f'catalog 資料夾沒有 {region}/{universe}/D{delay} 的欄位清單或 operators.json，'
-                                  '先跑 catalog_export.py'], catalog=catalog['sources'])
+        heavy_p = heavy_region_problems(expressions(template), region, heavy)   # 重運算規則不需要清單，照樣擋
+        return _result(False if heavy_p else None, heavy_p,
+                       [f'catalog 資料夾沒有 {region}/{universe}/D{delay} 的欄位清單或 operators.json，'
+                        '先跑 catalog_export.py'], catalog=catalog['sources'])
     ops_used, fields_used, unfilled, bare_vectors = set(), set(), set(), set()
     arity_seen = {}
     for expr in expressions(template, warnings):
         unfilled |= set(PLACEHOLDER.findall(expr))
         if not PLACEHOLDER.search(expr):
             for p in arity_problems(expr, catalog):
+                arity_seen.setdefault((p['name'], p['detail']), p)
+            assigned = set(re.findall(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)', expr))
+            for p in structure_problems(expr, catalog, assigned):
                 arity_seen.setdefault((p['name'], p['detail']), p)
         calls, fields = analyse(PLACEHOLDER.sub(' ', expr))
         ops_used |= calls
@@ -312,10 +540,18 @@ def check(template, setting, data_dir, halted=None):
         if field in catalog['removed']:
             problems.append({'kind': 'removed_field', 'name': field, 'detail': f"{catalog['removed'][field]} 匯出時記錄為下架"})
         elif catalog['exact_universe']:
-            problems.append({'kind': 'missing_field', 'name': field, 'detail': f'{region}/{universe}/D{delay} 沒有這個欄位'})
+            sug = suggest_fields(field, catalog)
+            problems.append({'kind': 'missing_field', 'name': field, 'suggest': sug,
+                             'detail': f'{region}/{universe}/D{delay} 沒有這個欄位'
+                                       + (f"；最像的是：{'、'.join(sug)}" if sug else '')})
         else:
             warnings.append(f'{field}：同 region 已匯出的 universe 都沒有（{universe} 沒匯出，無法確定）')
     problems.extend(arity_seen.values())
+    note_p, note_w = note_field_problems(fields_used, catalog, notes)
+    problems.extend(note_p)
+    warnings.extend(note_w)
+    problems.extend(heavy_region_problems(expressions(template), region, heavy))
+    warnings.extend(pp_shape_warnings(expressions(template), setting))
     if not catalog['exact_universe']:
         warnings.append(f"{region}/{universe} 沒有匯出，改用 {', '.join(catalog['sources'])} 檢查")
     for field in sorted(bare_vectors):
@@ -329,17 +565,22 @@ def check(template, setting, data_dir, halted=None):
     neut = str(setting.get('neutralization') or '').upper()
     if neut in PP_NEUTRALIZATIONS:
         warnings.append(f'neutralization={neut} 屬 Power Pool 家族：產出會帶 PURE_POWER_POOL_THEME，不能走 Regular 繳交')
-    return _result(not problems, problems, warnings, len(fields_used), len(ops_used), catalog['sources'])
+    result = _result(not problems, problems, warnings, len(fields_used), len(ops_used), catalog['sources'])
+    # dataset 筆記：這次用到的欄位屬於哪些 dataset，筆記裡記過的處理方式一起列出來（只提醒、不擋）
+    used_ds = sorted({catalog['fdataset'][f] for f in fields_used if catalog['fdataset'].get(f)})
+    result['datasets'] = used_ds
+    result['dataset_notes'] = {ds: notes[ds] for ds in used_ds if notes and notes.get(ds)}
+    return result
 
 
-def check_lines(lines, setting, data_dir, halted=None):
+def check_lines(lines, setting, data_dir, halted=None, notes=None, heavy=None):
     """一行一個表達式：逐行檢查，回 [(行號, 表達式, 結果)]。"""
     out = []
     for no, line in enumerate(lines, 1):
         expr = line.strip()
         if not expr or expr.startswith('#'):
             continue
-        out.append((no, expr, check({'seeds': [{'expression': expr}]}, setting, data_dir, halted)))
+        out.append((no, expr, check({"seeds": [{"expression": expr}]}, setting, data_dir, halted, notes, heavy)))
     return out
 
 
@@ -348,6 +589,9 @@ def _print(r):
         print(f"  ✗ {p['kind']} {p['name']}：{p['detail']}")
     for w in r['warnings']:
         print(f'  ! {w}')
+    for ds, items in (r.get('dataset_notes') or {}).items():
+        for it in items:
+            print(f"  📒 {ds}：{it.get('note')}" + (f"（依據：{it['evidence']}）" if it.get('evidence') else ''))
 
 
 def main(argv=None):
@@ -358,17 +602,20 @@ def main(argv=None):
     ap.add_argument('--delay', type=int, default=1)
     ap.add_argument('--neutralization', default='')
     ap.add_argument('--catalog', default='catalog', help='catalog_export.py 匯出的資料夾')
-    ap.add_argument('--config', help='選填：{"halted_regions": {"MEA": "暫停模擬"}}')
+    ap.add_argument('--config', help='選填：{"halted_regions": {"MEA": "暫停模擬"}, "heavy_compute": {"regions": ["GLB"], "max_window": 120, "max_legs": 4}}')
+    ap.add_argument('--notes', default=None, help='dataset 筆記檔（預設 <catalog>/dataset_notes.json，沒有就略過）')
     ap.add_argument('--json', action='store_true')
     a = ap.parse_args(argv)
     setting = {'region': a.region.upper(), 'universe': a.universe.upper(), 'delay': a.delay,
                'neutralization': a.neutralization}
     conf = _load(a.config) if a.config else None
     halted = {k.upper(): v for k, v in ((conf or {}).get('halted_regions') or {}).items()}
+    heavy = dict(HEAVY_DEFAULT, **((conf or {}).get('heavy_compute') or {}))
+    notes = load_notes(a.notes or Path(a.catalog) / 'dataset_notes.json')
     path = Path(a.input)
     state = {True: 'PASS', False: 'BLOCKED', None: 'UNKNOWN'}
     if path.suffix.lower() == '.json':
-        r = check(_load(path) or {}, setting, Path(a.catalog), halted)
+        r = check(_load(path) or {}, setting, Path(a.catalog), halted, notes, heavy)
         if a.json:
             print(json.dumps(r, ensure_ascii=False, indent=1))
         else:
@@ -377,7 +624,7 @@ def main(argv=None):
                   f"（catalog：{', '.join(c['catalog']) or '無'}）")
             _print(r)
         sys.exit({True: 0, False: 1, None: 2}[r['ok']])
-    rows = check_lines(path.read_text(encoding='utf-8').splitlines(), setting, Path(a.catalog), halted)
+    rows = check_lines(path.read_text(encoding="utf-8").splitlines(), setting, Path(a.catalog), halted, notes, heavy)
     if a.json:
         print(json.dumps([{'line': n, 'expression': e, **r} for n, e, r in rows], ensure_ascii=False, indent=1))
     else:
@@ -385,7 +632,7 @@ def main(argv=None):
         unk = [x for x in rows if x[2]['ok'] is None]
         print(f'共 {len(rows)} 個表達式：PASS {len(rows) - len(bad) - len(unk)}、BLOCKED {len(bad)}、無法判斷 {len(unk)}')
         for n, e, r in rows:
-            if r['ok'] is not True or r['warnings']:
+            if r['ok'] is not True or r['warnings'] or r.get('dataset_notes'):
                 print(f"第 {n} 行 {state[r['ok']]}：{e[:90]}{'…' if len(e) > 90 else ''}")
                 _print(r)
     if any(r['ok'] is False for _, _, r in rows):

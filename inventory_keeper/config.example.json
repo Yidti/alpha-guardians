@@ -13,5 +13,6 @@
   "submit_tiers": [[30, 4], [20, 3], [10, 2]],
   "default_submit": 1,
   "max_submit_per_day": 4,
-  "research": {"top_n": 5}
+  "research": {"top_n": 5},
+  "decision": {"tie_margin": 0.3}
 }

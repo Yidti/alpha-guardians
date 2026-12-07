@@ -8,3 +8,7 @@ skew = -1 * group_zscore(ts_mean(ts_backfill(subtract(opt40_ivput20, opt40_ivcal
 rank(ts_mean(close))
 # 示範：正常的表達式
 rank(-ts_delta(close, 5))
+# 真的失敗過（平台回 lookback 要正整數）：回看天數寫成 0
+b1 = divide(subtract(est_12m_net_raisednum_4wks, est_12m_net_lowerednum_4wks), add(est_12m_net_num, 1)); b2 = divide(subtract(est_12m_dps_raisednum_4wks, est_12m_dps_lowerednum_4wks), add(est_12m_dps_num, 1)); b3 = divide(subtract(est_12m_cps_raisednum_4wks, est_12m_cps_lowerednum_4wks), add(est_12m_cps_num, 1)); f1 = group_zscore(ts_backfill(b1, 20), industry); s1 = group_zscore(ts_backfill(b1, 35), industry); f2 = group_zscore(ts_backfill(b2, 20), industry); f3 = group_zscore(ts_backfill(b3, 20), industry); acc = subtract(f1, s1); mom = group_zscore(ts_delta(close, 20), industry); sig = add(signed_power(f1, 1.30), add(multiply(0.55, signed_power(f2, 1.10)), add(multiply(0.65, signed_power(f3, 1.15)), add(multiply(1.10, acc), multiply(0.00, mom))))); group_zscore(ts_decay_linear(sig, 0), industry)
+# 真的失敗過（平台回 Incompatible unit, expected Group）：densify 放了數值
+p = ts_backfill(opt3_volputatm, 60); c = ts_backfill(opt3_volcallatm, 60); skew = -1 * group_zscore(subtract(p, c), sector); core = multiply(skew, power(group_rank(cap, sector), 0.25)); ts_decay_linear(densify(core), 55)

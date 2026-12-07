@@ -1,0 +1,41 @@
+{
+  "other553": [
+    {"note": "欄位幾乎都是 VECTOR，一定要先用 vec_avg / vec_sum 收成一個數再進 ts_*、rank",
+     "evidence": "2026-11-04 一批 50 條 seeds 有 3 個欄位沒包 vec_*，被安檢門擋下", "added": "2026-11-04"}
+  ],
+  "earnings_risk": [
+    {"note": "earnings_volatility_risk_premium、atm_call_put_iv_spread 是 VECTOR，要先 vec_avg",
+     "evidence": "2026-11-09 兩批被擋；改 v2 後順利跑完，但 20 支裡 0 支 0 FAIL、最高 Sharpe 0.71，訊號弱", "added": "2026-11-09"}
+  ],
+  "forum_sentiment": [
+    {"note": "afinn_lexicon_sentiment_score 等是 VECTOR，要先 vec_*",
+     "evidence": "2026-11-09 一批 GA 被擋（vector_without_vec_op）", "added": "2026-11-09"}
+  ],
+  "order_book_imbalance": [
+    {"note": "ask_order_deletion_count 等掛單簿欄位是 VECTOR，要先 vec_*",
+     "evidence": "2026-11-09 一批被擋（2 個欄位沒包）", "added": "2026-11-09"}
+  ],
+  "fundamental17": [
+    {"note": "EUR／IND：平台判本帳號在這個資料集 Overused，送出去整批 CANCELLED；補基本面格先換別的資料集",
+     "evidence": "2026-11-25 EUR 金絲雀 10/10 回 Overused data error；IND 同類欄位近 180 天被判 4～7 次", "added": "2026-11-25"}
+  ],
+  "fundamental72": [
+    {"note": "EUR：部分欄位也被判 Overused（例如 bs_tot_asset、cf_cash_from_oper），安檢門擋不到，要靠金絲雀",
+     "evidence": "2026-11-25 一批金絲雀一錯整批取消", "added": "2026-11-25"}
+  ],
+  "model109": [
+    {"note": "JPN：模擬會卡住（進度停在 15% 超過 25 分鐘）；JPN 先用使用人數上百的資料集",
+     "evidence": "2026-11-26 JPN 兩批同樣卡住，被金絲雀取消", "added": "2026-11-26"}
+  ],
+  "institutions20": [
+    {"note": "inst20_sq_market、inst20_yx_tv 只有約 1 年資料（要至少 3 年）：回測大多是空的，Sharpe 會高得不真實",
+     "level": "block", "fields": ["inst20_sq_market", "inst20_yx_tv"],
+     "evidence": "2026-12-01 研究員D 四批 525 支 Sharpe 3～5 全是假的，切段後只有 2018 一年有資料", "added": "2026-12-01"},
+    {"note": "這個 dataset 其他欄位還沒逐一確認年數；0 FAIL 後先切段看各年 Sharpe 再放大",
+     "evidence": "同上，只確認了兩個欄位", "added": "2026-12-01"}
+  ],
+  "sentiment23": [
+    {"note": "JPN：子模擬會 ERROR，先別用",
+     "evidence": "2026-11-26 JPN 兩批都出錯", "added": "2026-11-26"}
+  ]
+}

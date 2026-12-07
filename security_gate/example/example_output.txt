@@ -1,7 +1,14 @@
-共 5 個表達式：PASS 2、BLOCKED 3、無法判斷 0
+共 7 個表達式：PASS 2、BLOCKED 5、無法判斷 0
 第 2 行 BLOCKED：vrp = ts_backfill(earnings_volatility_risk_premium, 60); sig = -1 * group_zscore(ts_decay_…
   ✗ vector_without_vec_op earnings_volatility_risk_premium：VECTOR 欄位沒有先用 vec_* operator（例如 vec_avg）包起來，模擬會直接報錯
+  📒 earnings_risk：earnings_volatility_risk_premium、atm_call_put_iv_spread 是 VECTOR，要先 vec_avg（依據：2026-11-09 兩批被擋；改 v2 後順利跑完，但 20 支裡 0 支 0 FAIL、最高 Sharpe 0.71，訊號弱）
+第 4 行 PASS：vrp = ts_backfill(vec_avg(earnings_volatility_risk_premium), 60); sig = -1 * group_zscore(…
+  📒 earnings_risk：earnings_volatility_risk_premium、atm_call_put_iv_spread 是 VECTOR，要先 vec_avg（依據：2026-11-09 兩批被擋；改 v2 後順利跑完，但 20 支裡 0 支 0 FAIL、最高 Sharpe 0.71，訊號弱）
 第 6 行 BLOCKED：skew = -1 * group_zscore(ts_mean(ts_backfill(subtract(opt40_ivput20, opt40_ivcall40), 60),…
-  ✗ missing_field opt40_ivcall40：USA/TOP3000/D1 沒有這個欄位
+  ✗ missing_field opt40_ivcall40：USA/TOP3000/D1 沒有這個欄位；最像的是：opt40_ivcall90、opt40_ivcall60、opt40_ivcall30
 第 8 行 BLOCKED：rank(ts_mean(close))
   ✗ wrong_arity ts_mean：ts_mean 收 2 個參數，表達式給了 1 個
+第 12 行 BLOCKED：b1 = divide(subtract(est_12m_net_raisednum_4wks, est_12m_net_lowerednum_4wks), add(est_12m…
+  ✗ window_not_number ts_decay_linear：ts_decay_linear 的回看天數是 0；要正整數
+第 14 行 BLOCKED：p = ts_backfill(opt3_volputatm, 60); c = ts_backfill(opt3_volcallatm, 60); skew = -1 * gro…
+  ✗ group_not_group_field densify：densify 只收分組（subindustry、GROUP 型欄位或 bucket(...)），這裡放的 core 是數值；平台會回 Incompatible unit（expected Group）

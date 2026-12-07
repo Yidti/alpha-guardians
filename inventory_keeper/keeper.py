@@ -43,6 +43,7 @@ DEFAULT_CONFIG = {
     "default_submit": 1,
     "max_submit_per_day": 4,
     "research": {"top_n": 5},
+    "decision": {"tie_margin": 0.3},
 }
 
 IN_STOCK = ("inventory", "reserve")
@@ -340,9 +341,54 @@ def research(out: dict, pyr: dict, cfg: dict) -> dict:
             "overfilled": sum(max(0, s - full) for s in sub.values())}
 
 
+def decision_points(order: list, n: int, pair, cfg: dict) -> list:
+    """v1.1（12/01 Office Hour：agent 的價值在依資料做決策，能被固定 script 取代就不符合比賽訴求）。
+    規則排出順序之後，把「規則分不出高下、要看資料判斷」的地方挑出來交給 agent，附上判斷要用的數字。
+    程式不替你決定，只準備好資料；agent 決定後要寫出理由。"""
+    margin = cfg.get("decision", {}).get("tie_margin", 0.3)
+    picks, waiting = order[:n], order[n:]
+    out = []
+
+    def corr_to(d, others):
+        vals = [(o["alpha_id"], pair(d["alpha_id"], o["alpha_id"])) for o in others if o is not d]
+        vals = [(a, v) for a, v in vals if v is not None]
+        return max(vals, key=lambda x: x[1]) if vals else (None, None)
+
+    # 1. 最後一支要繳的 vs 第一支排隊的：同一級、分數差很小 → 誰比較好要看資料
+    if picks and waiting and picks[-1]["priority"] == waiting[0]["priority"] \
+            and abs(picks[-1]["score"] - waiting[0]["score"]) < margin:
+        a, b = picks[-1], waiting[0]
+        ca, cb = corr_to(a, picks[:-1]), corr_to(b, picks[:-1])
+        out.append({"type": "close_call", "ids": [a["alpha_id"], b["alpha_id"]],
+                    "question": f"{a['alpha_id']}（排第 {n}）和 {b['alpha_id']}（排隊第 1）分數只差 {abs(a['score'] - b['score']):.2f}，今天繳哪一支？",
+                    "data": {a["alpha_id"]: {"score": a["score"], "cells": a["cells"], "max_corr_to_other_picks": ca},
+                             b["alpha_id"]: {"score": b["score"], "cells": b["cells"], "max_corr_to_other_picks": cb}}})
+    # 2. 今天要繳的幾支擠在同一類 → 要不要換一支別類的，讓繳出去的更分散
+    cats = {}
+    for d in picks:
+        for c in d["cells"]:
+            cats.setdefault(c.split("/")[-1], []).append(d["alpha_id"])
+    crowded = {k: v for k, v in cats.items() if len(v) >= 2}
+    if crowded:
+        alt = [d for d in waiting[:5] if not any(c.split("/")[-1] in crowded for c in d["cells"])]
+        out.append({"type": "concentration", "ids": sorted({i for v in crowded.values() for i in v}),
+                    "question": "今天要繳的有幾支落在同一類，要不要換一支別類的？",
+                    "data": {"same_category": crowded,
+                             "pair_corr_among_picks": {f"{x['alpha_id']}~{y['alpha_id']}": pair(x["alpha_id"], y["alpha_id"])
+                                                       for i, x in enumerate(picks) for y in picks[i + 1:]},
+                             "alternatives": [{"id": d["alpha_id"], "score": d["score"], "cells": d["cells"]} for d in alt[:3]]}})
+    # 3. 邊緣（prod ≥ 門檻但 /check 判 PASS）：放越久越可能被平台改判 FAIL
+    edges = [d for d in waiting if d.get("edge")]
+    if edges:
+        out.append({"type": "edge_waiting", "ids": [d["alpha_id"] for d in edges[:5]],
+                    "question": "這幾支是「邊緣」（prod 偏高但 /check 判 PASS），排在明天以後；要不要提前繳？",
+                    "data": [{"id": d["alpha_id"], "score": d["score"], "priority": P_LABEL[d["priority"]]} for d in edges[:5]]})
+    return out
+
+
 # ── 輸出 ────────────────────────────────────────────────────────────────────
 
-def report(out: dict, order: list, n: int, rs: dict, cfg: dict) -> str:
+def report(out: dict, order: list, n: int, rs: dict, cfg: dict, dp=None) -> str:
     stock = [d for d in out.values() if d.get("admission") in IN_STOCK]
     L = [f"庫存 {len(stock)} 支（能補格子 {sum(d['admission'] == 'inventory' for d in stock)}、"
          f"格子已滿 {sum(d['admission'] == 'reserve' for d in stock)}）"
@@ -376,6 +422,11 @@ def report(out: dict, order: list, n: int, rs: dict, cfg: dict) -> str:
             L.append(f"  別再做：{k}（本季已繳 {s}，庫存還有 {st} 支同格）")
     if rs["overfilled"]:
         L.append(f"  本季繳進已滿格子、沒多解 pyramid 的：{rs['overfilled']} 支（超過 {sub_full} 支的部分）")
+    if dp:
+        L.append("\n【需要判斷】（規則分不出高下，請依下面的數字決定並寫出理由）")
+        for i, p in enumerate(dp, 1):
+            L.append(f"  {i}. {p['question']}")
+            L.append(f"     資料：{json.dumps(p['data'], ensure_ascii=False)}")
     return "\n".join(L)
 
 
@@ -393,11 +444,12 @@ def main(argv=None):
     stock = sum(d.get("admission") in IN_STOCK for d in out.values())
     n = how_many(stock, len(order), cfg)
     rs = research(out, pyr, cfg)
+    dp = decision_points(order, n, pair, cfg)
     if a.json:
         print(json.dumps({"decisions": out, "order": [d["alpha_id"] for d in order], "submit_today": n,
-                          "research": rs}, ensure_ascii=False, indent=1))
+                          "research": rs, "decision_points": dp}, ensure_ascii=False, indent=1))
     else:
-        print(report(out, order, n, rs, cfg))
+        print(report(out, order, n, rs, cfg, dp))
 
 
 if __name__ == "__main__":
