@@ -40,7 +40,7 @@ WorldQuant BRAIN 顧問用的兩個小幫手，2026 Q4 Local Agent Challenge 投
 
 | 項目 | 說明 |
 |---|---|
-| Python 3.9 以上 | 只用標準函式庫，**不用 pip 安裝任何套件**。Windows 可用 `py` 代替 `python`。 |
+| Python（3.12 實測可用） | 只用標準函式庫，**不用 pip 安裝任何套件**。Windows 可用 `py` 代替 `python`。 |
 | BRAIN 帳號 | 只有匯出資料那一步要用。 |
 | 已登入的 `requests.Session` | 只有匯出那一步要用，見第 4 節。（`requests` 是你登入用的程式本來就有的，本專案的檢查程式不需要它。） |
 
