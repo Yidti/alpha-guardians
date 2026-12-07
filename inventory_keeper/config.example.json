@@ -14,5 +14,6 @@
   "default_submit": 1,
   "max_submit_per_day": 4,
   "research": {"top_n": 5},
-  "decision": {"tie_margin": 0.3}
+  "decision": {"tie_margin": 0.3},
+  "combo": {"window_days": 504, "book_days": 90, "tradeoff": 0.1, "min_book": 3}
 }

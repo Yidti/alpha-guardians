@@ -11,6 +11,31 @@
 - 不呼叫 simulation API、不會幫你繳交。`brain_export.py` 只做唯讀 GET。
 - 在我自己的資料上，跟我正式系統的判定逐支比對：33 支候選 **0 差異**（2026-11-25；v1.1 重跑仍是 0 差異）。
 
+## v1.2 新增（2026-12-07，12/01 Office Hour 講者對囤貨婆的建議）
+
+講者原話重點（依錄音逐字稿）：這個機制「已經很棒」；可以延伸的是——Genius 的 **Final Factor** 是拿你
+**過去三個月、同一個 region/delay 繳的 alpha 組成一個大 combo** 來算，所以讓 agent 知道你過去三個月在這個 region
+繳了哪些 alpha，**評估「加這支」和「不加這支」combo 表現差多少**，用這個來決定要不要繳。
+
+v1.2 照做：
+
+- `brain_export.py` 多抓**過去 90 天已繳的 alpha**（`--book-days 90`）和它們的每日 PnL，寫成 `book.json`。
+- `keeper.py` 對每支候選算 **combo 影響**：同 region/delay 已繳的 alpha 每日損益等權平均＝combo，
+  比較加進這支前後、最近兩年的年化 Sharpe。輸出多一段【combo 影響】。
+- 新增兩種【需要判斷】：
+  - **combo 變差**：今天要繳的某支會讓 combo Sharpe 下降 → 列出排隊中會讓 combo 變好的替代人選。
+  - **combo 取捨**：今天要繳的某支對 combo 幫助，比排隊中最好的少 `combo.tradeoff`（預設 0.1）以上
+    → 把兩支的優先序、會不會補滿格子、combo 變化並排，讓 agent 在「補 pyramid 格子」和「combo」之間權衡。
+- combo 少於 `combo.min_book`（預設 3）支的不拿來比較：只有 1、2 支時 Sharpe 變化很大但不可靠。
+- 驗證：範例 33 支的 combo 影響用另一套程式（numpy）獨立重算，**33/33 一致**；匯出→計算的整段流程用假平台離線測過
+  （翻頁、排除 90 天前、只算同區都正確）。正式判定仍與我的系統 **0 差異**（combo 只多給資訊，不改規則排序）。
+
+範例資料跑出來的【需要判斷】第 2 條：`cand29` 照規則排第一（繳了 USA/D1/INSIDERS 剛好滿 3 支），但它對 USA combo（38 支）
+只 +0.01；排隊中的 `cand11` 有 +0.23。這就是要 agent 依數字取捨的地方。
+
+> ⚠️ 這是**近似**：平台 Final Factor 的正式公式沒有公開（權重、期間、是否用 OS 都不確定），這裡用等權、最近 504 天。
+> 只拿來當判斷參考，不當門檻。
+
 ## v1.1 新增（2026-12-07，依 12/01 Office Hour 的建議）
 
 12/01 Office Hour 提醒：**agent 的價值在能依資料做決策，如果能被固定 script 取代，就不符合比賽訴求。**
@@ -69,6 +94,10 @@ python keeper.py --config config.json --data my_data
 | `max_submit_per_day` | 4 | 一天最多幾支 | 照平台當期上限 |
 | `research.top_n` | 5 | 研究建議列幾格 | — |
 | `decision.tie_margin` | 0.3 | 分數差多少以內算「二選一」，交給 agent 判斷 | 想讓 agent 多參與就調大 |
+| `combo.book_days` | 90 | 已繳多少天內的 alpha 算進 combo（Final Factor 看三個月） | 平台規則變了才改 |
+| `combo.window_days` | 504 | combo Sharpe 用最近幾個交易日 | 想看短期就調小 |
+| `combo.tradeoff` | 0.1 | 要繳的那支對 combo 幫助比排隊最好的少多少，就交給 agent 取捨 | 越小 agent 越常被問 |
+| `combo.min_book` | 3 | combo 至少幾支才拿來比較 | — |
 
 **庫存很少的人（例如手上只有 1～3 支）**：囤貨婆一樣有用。重點會變成「這支繳了會不會多解一格」和「下一輪去哪格」，
 把 `submit_tiers` 改成 `[]`、`default_submit` 設 1，就是每天繳排第一的那支。
@@ -82,13 +111,16 @@ python keeper.py --config config.json --data my_data
 哪幾支作廢，並告訴研究員下一輪去補哪一格。
 
 【每天的流程】
-1. 跑 python brain_export.py --session-pickle session.pkl --ids ids.txt --out my_data --recent-days 14
+1. 跑 python brain_export.py --session-pickle session.pkl --ids ids.txt --out my_data --recent-days 14 --book-days 90
 2. 跑 python keeper.py --config config.json --data my_data
 3. 照 keeper.py 的輸出用白話回答，先講結論：今天繳哪幾支（附理由）、哪些先留、哪些作廢、
    下一輪研究哪幾格。每個建議都附上數字。
 4. keeper.py 最後的【需要判斷】是規則分不出高下的地方：用附上的數字自己決定
    （例如兩支分數只差一點，選跟今天其他幾支相關較低的；同類擠在一起但相關很低就不用換；
    邊緣的要不要提前繳），並寫出理由。規則已經決定的部分不要推翻。
+5. 【combo 影響】是「過去三個月同 region/delay 已繳的 alpha 等權組合」加進這支前後的 Sharpe 變化
+   （近似 Genius Final Factor 的算法）。某支會讓 combo 變差、或幫助明顯比排隊中的少時，
+   要在補 pyramid 格子和 combo 之間權衡並寫出理由；combo 少於 3 支時變化不可靠，不要只看它。
 
 【你不能做的事】
 - 不要自己繳交（兩段式繳交）：每一支繳之前再打一次平台 /check，PASS 才繳；
@@ -120,6 +152,16 @@ python keeper.py --config config.json --data my_data
 
 ## 資料格式（自己準備時）
 
+`book.json`（v1.2，選填）：過去 90 天已繳的 alpha，PnL 放在 `pnl/<alpha_id>.csv`；有這個檔就會算 combo 影響
+```json
+[{"alpha_id": "xyz789", "region": "USA", "delay": 1, "date_submitted": "2026-11-20T03:00:00Z"}]
+```
+
+`combo.json`（選填）：已經算好的 combo 影響（範例資料用這個，因為我的資料庫裡的 PnL 沒有日期，只能尾端對齊）
+```json
+{"cand29": {"n_book": 38, "sharpe_before": 6.857, "sharpe_after": 6.865, "delta": 0.007, "days": 504, "scope": "USA/D1"}}
+```
+
 `pyramid.json`：本季每格已繳幾支
 ```json
 [{"cell": "USA/D1/NEWS", "submitted": 0, "multiplier": 1.2}]
@@ -137,6 +179,8 @@ python keeper.py --config config.json --data my_data
 - `pairs.json`：已經算好的相關 `{"pairs": [["a","b",0.43]], "after_submits": {"a": [["已繳id", 0.91]]}}`。
 
 ## 已知限制
+
+- **combo 影響是近似值**：Final Factor 的正式公式沒有公開；這裡用等權平均、最近 504 個交易日。範例資料的 PnL 沒有日期，是尾端對齊算的；用 `brain_export.py` 匯出的有日期，會按日期對齊。
 
 - 平台 /check 還在算時會回空白：匯出程式會標 PENDING，囤貨婆先不收它，晚點重匯出就好（實測 11/25 三支裡有兩支遇到）。
 - 相關性要有每日 PnL 才算得出來；少於 60 個共同交易日的配對當作「不知道」，那支會先不入庫。

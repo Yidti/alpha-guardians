@@ -107,20 +107,28 @@ def export_candidate(s, aid: str, out: Path) -> dict:
     }
 
 
-def recent_submitted(s, days: int) -> list:
+def submitted_since(s, days: int) -> list:
+    """最近 days 天繳的 alpha（新到舊翻頁，翻到比 days 更舊就停）：[{alpha_id, region, delay, date_submitted}]。"""
     since = datetime.now(timezone.utc) - timedelta(days=days)
-    r = _get(s, f"{API}/users/self/alphas", {"limit": 100, "offset": 0, "order": "-dateSubmitted",
-                                              "status": "ACTIVE", "hidden": "false"})
-    rows = r.json().get("results", []) if r.status_code == 200 else []
-    out = []
-    for x in rows:
-        ds = x.get("dateSubmitted")
-        if ds and datetime.fromisoformat(ds.replace("Z", "+00:00")) >= since:
-            out.append(x["id"])
-    return out
+    out, offset = [], 0
+    while True:
+        r = _get(s, f"{API}/users/self/alphas", {"limit": 100, "offset": offset, "order": "-dateSubmitted",
+                                                  "status": "ACTIVE", "hidden": "false"})
+        rows = r.json().get("results", []) if r.status_code == 200 else []
+        if not rows:
+            return out
+        for x in rows:
+            ds = x.get("dateSubmitted")
+            if not ds:
+                continue
+            if datetime.fromisoformat(ds.replace("Z", "+00:00")) < since:
+                return out
+            st = x.get("settings") or {}
+            out.append({"alpha_id": x["id"], "region": st.get("region"), "delay": st.get("delay"), "date_submitted": ds})
+        offset += len(rows)
 
 
-def export(session, ids, out_dir, recent_days: int = 14):
+def export(session, ids, out_dir, recent_days: int = 14, book_days: int = 90):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     n = export_pyramid(session, out)
@@ -129,10 +137,20 @@ def export(session, ids, out_dir, recent_days: int = 14):
         cands.append(export_candidate(session, aid, out))
         print(f"  候選 {i}/{len(ids)} {aid}：{'、'.join(cands[-1]['cells']) or '沒落在任何格子'}")
     (out / "candidates.json").write_text(json.dumps(cands, ensure_ascii=False, indent=1), encoding="utf-8")
-    subs = [x for x in recent_submitted(session, recent_days) if x not in ids] if recent_days else []
-    subs = [x for x in subs if write_pnl(session, x, out)]
+    # v1.2：過去 book_days 天已繳的（Final Factor 看過去三個月同 region/delay 的 combo），一起抓 PnL
+    book = [b for b in submitted_since(session, max(book_days, recent_days)) if b["alpha_id"] not in ids] \
+        if (book_days or recent_days) else []
+    book = [b for b in book if write_pnl(session, b["alpha_id"], out)]
+    since = datetime.now(timezone.utc) - timedelta(days=recent_days)
+    subs = [b["alpha_id"] for b in book
+            if datetime.fromisoformat(b["date_submitted"].replace("Z", "+00:00")) >= since] if recent_days else []
     (out / "submitted_after.json").write_text(json.dumps(subs), encoding="utf-8")
-    print(f"完成：{n} 格 pyramid、{len(cands)} 支候選、最近 {recent_days} 天已繳 {len(subs)} 支 → {out}")
+    if book_days:
+        cut = datetime.now(timezone.utc) - timedelta(days=book_days)
+        keep = [b for b in book if datetime.fromisoformat(b["date_submitted"].replace("Z", "+00:00")) >= cut]
+        (out / "book.json").write_text(json.dumps(keep, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"完成：{n} 格 pyramid、{len(cands)} 支候選、最近 {recent_days} 天已繳 {len(subs)} 支、"
+          f"過去 {book_days} 天已繳 {len(book)} 支（算 combo 用）→ {out}")
 
 
 def main():
@@ -142,11 +160,13 @@ def main():
     ap.add_argument("--out", default="data")
     ap.add_argument("--recent-days", type=int, default=14,
                     help="最近幾天繳的 alpha 也抓 PnL，檢查候選會不會跟它們打架（0＝不抓）")
+    ap.add_argument("--book-days", type=int, default=90,
+                    help="過去幾天繳的 alpha 算進 combo（Final Factor 看三個月，預設 90；0＝不算 combo）")
     a = ap.parse_args()
     with open(a.session_pickle, "rb") as f:
         session = pickle.load(f)
     ids = [x.strip() for x in Path(a.ids).read_text(encoding="utf-8").splitlines() if x.strip()]
-    export(session, ids, a.out, a.recent_days)
+    export(session, ids, a.out, a.recent_days, a.book_days)
 
 
 if __name__ == "__main__":

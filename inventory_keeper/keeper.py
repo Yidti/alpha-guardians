@@ -44,6 +44,7 @@ DEFAULT_CONFIG = {
     "max_submit_per_day": 4,
     "research": {"top_n": 5},
     "decision": {"tie_margin": 0.3},
+    "combo": {"window_days": 504, "book_days": 90, "tradeoff": 0.1, "min_book": 3},
 }
 
 IN_STOCK = ("inventory", "reserve")
@@ -145,11 +146,77 @@ def load_data(d: Path, cfg: dict):
         sys.exit("要有 pairs.json 或 pnl/ 資料夾，才算得出庫存之間會不會打架")
     for c in cands:
         c.setdefault("has_pnl", True)
+    # v1.2 combo 影響：book.json＋pnl/ 就現算；只有 combo.json 就用算好的（範例資料走這條）
+    if (d / "book.json").exists() and (d / "pnl").is_dir():
+        book = load_json(d / "book.json")
+        pnl = {p.stem: read_pnl_csv(p) for p in (d / "pnl").glob("*.csv")}
+        for c in cands:
+            if c["alpha_id"] in pnl:
+                reg, dl = cand_scope(c)
+                mates = [pnl[b["alpha_id"]] for b in book if b["alpha_id"] in pnl and b["alpha_id"] != c["alpha_id"]
+                         and str(b.get("region", "")).upper() == reg and int(b.get("delay", -1)) == dl]
+                c["combo"] = dict(combo_impact(pnl[c["alpha_id"]], mates, cfg["combo"]["window_days"]),
+                                  scope=f"{reg}/D{dl}")
+    elif (d / "combo.json").exists():
+        pre = load_json(d / "combo.json")
+        for c in cands:
+            if c["alpha_id"] in pre:
+                c["combo"] = pre[c["alpha_id"]]
 
     def pair(a, b):
         return pair_tab.get(tuple(sorted((a, b))))
 
     return pyr, cands, pair, after
+
+
+def cand_scope(c: dict):
+    """候選的 (REGION, delay)：region 欄位優先，delay 從格子名稱（USA/D1/…）讀。"""
+    reg = str(c.get("region") or (c["cells"][0].split("/")[0] if c["cells"] else "")).upper()
+    dl = c.get("delay")
+    if dl is None:
+        for cell in c["cells"]:
+            parts = cell.split("/")
+            if len(parts) > 1 and parts[1].startswith("D") and parts[1][1:].isdigit():
+                dl = int(parts[1][1:])
+                break
+    return reg, (int(dl) if dl is not None else None)
+
+
+def ann_sharpe(v: list):
+    if len(v) < 60:
+        return None
+    m = sum(v) / len(v)
+    s = math.sqrt(sum((x - m) ** 2 for x in v) / len(v))
+    return None if s < 1e-12 else m / s * math.sqrt(252)
+
+
+def align(series: list):
+    """每條是 {日期: 當日損益}（依日期取交集）或 list（沒有日期：尾端對齊）。回對齊後的 list of lists。"""
+    if all(isinstance(s, dict) for s in series):
+        days = sorted(set.intersection(*[set(s) for s in series])) if series else []
+        return [[s[d] for d in days] for s in series]
+    vals = [list(s.values()) if isinstance(s, dict) else list(s) for s in series]
+    n = min(len(v) for v in vals) if vals else 0
+    return [v[len(v) - n:] for v in vals]
+
+
+def combo_impact(cand, mates: list, window: int) -> dict:
+    """12/01 Office Hour 的建議：Genius 的 Final Factor 是拿過去三個月、同一個 region/delay 繳的 alpha 組成 combo 來算。
+    這裡用近似：combo＝那些 alpha 每日損益的等權平均；比較「加進這支」前後，最近 window 天的年化 Sharpe。
+    平台正式公式沒有公開，所以只當作判斷參考。回 {n_book, sharpe_before, sharpe_after, delta, days}。"""
+    if not mates:
+        return {"n_book": 0, "sharpe_before": None, "sharpe_after": ann_sharpe(align([cand])[0][-window:]),
+                "delta": None, "days": None}
+    rows = align(mates + [cand])
+    rows = [r[-window:] for r in rows]
+    days = len(rows[0])
+    book, c = rows[:-1], rows[-1]
+    before = [sum(col) / len(book) for col in zip(*book)]
+    after = [(sum(col) + x) / (len(book) + 1) for col, x in zip(zip(*book), c)]
+    b, a = ann_sharpe(before), ann_sharpe(after)
+    return {"n_book": len(book), "sharpe_before": None if b is None else round(b, 3),
+            "sharpe_after": None if a is None else round(a, 3),
+            "delta": None if a is None or b is None else round(a - b, 3), "days": days}
 
 
 # ── 規則 ────────────────────────────────────────────────────────────────────
@@ -341,7 +408,7 @@ def research(out: dict, pyr: dict, cfg: dict) -> dict:
             "overfilled": sum(max(0, s - full) for s in sub.values())}
 
 
-def decision_points(order: list, n: int, pair, cfg: dict) -> list:
+def decision_points(order: list, n: int, pair, cfg: dict, pyr=None) -> list:
     """v1.1（12/01 Office Hour：agent 的價值在依資料做決策，能被固定 script 取代就不符合比賽訴求）。
     規則排出順序之後，把「規則分不出高下、要看資料判斷」的地方挑出來交給 agent，附上判斷要用的數字。
     程式不替你決定，只準備好資料；agent 決定後要寫出理由。"""
@@ -383,6 +450,33 @@ def decision_points(order: list, n: int, pair, cfg: dict) -> list:
         out.append({"type": "edge_waiting", "ids": [d["alpha_id"] for d in edges[:5]],
                     "question": "這幾支是「邊緣」（prod 偏高但 /check 判 PASS），排在明天以後；要不要提前繳？",
                     "data": [{"id": d["alpha_id"], "score": d["score"], "priority": P_LABEL[d["priority"]]} for d in edges[:5]]})
+    # 4. v1.2 combo：今天要繳的這支加進「過去三個月同 region/delay 已繳的 combo」會讓 combo Sharpe 變差
+    worse = [d for d in picks if (d.get("combo") or {}).get("delta") is not None and d["combo"]["delta"] < 0]
+    if worse:
+        better = [d for d in waiting if (d.get("combo") or {}).get("delta") is not None and d["combo"]["delta"] > 0]
+        out.append({"type": "combo_negative", "ids": [d["alpha_id"] for d in worse],
+                    "question": "這幾支加進過去三個月同區已繳的 combo 後，combo Sharpe 會下降；照排序繳，還是換一支讓 combo 變好的？",
+                    "data": {"worse": [{"id": d["alpha_id"], **d["combo"]} for d in worse],
+                             "alternatives": [{"id": d["alpha_id"], "priority": P_LABEL[d["priority"]], **d["combo"]}
+                                              for d in sorted(better, key=lambda x: -x["combo"]["delta"])[:3]]}})
+    # 5. v1.2 combo 取捨：要繳的某支對 combo 幫助，明顯比排隊中最好的少（差距 ≥ combo.tradeoff）
+    gap = cfg.get("combo", {}).get("tradeoff", 0.1)
+    known_p = [d for d in picks if (d.get("combo") or {}).get("delta") is not None and d["combo"]["delta"] >= 0
+               and d["combo"]["n_book"] >= cfg.get("combo", {}).get("min_book", 3)]
+    min_book = cfg.get("combo", {}).get("min_book", 3)   # combo 支數太少，Sharpe 變化不可靠
+    known_w = [d for d in waiting if (d.get("combo") or {}).get("delta") is not None and d["combo"]["n_book"] >= min_book]
+    if known_p and known_w:
+        low = min(known_p, key=lambda x: x["combo"]["delta"])
+        best = max(known_w, key=lambda x: x["combo"]["delta"])
+        if best["combo"]["delta"] - low["combo"]["delta"] >= gap:
+            sub = {k: int(v.get("submitted") or 0) for k, v in pyr.items()} if pyr else {}
+            out.append({"type": "combo_tradeoff", "ids": [low["alpha_id"], best["alpha_id"]],
+                        "question": f"{low['alpha_id']} 對 combo 只 {low['combo']['delta']:+.2f}，排隊的 {best['alpha_id']} 有 "
+                                    f"{best['combo']['delta']:+.2f}；照規則先繳 {low['alpha_id']}，還是換？",
+                        "data": {low["alpha_id"]: {"priority": P_LABEL[low["priority"]], "cells": low["cells"],
+                                                   "closes_cell": closing_cell(low, sub, cfg["cell_full"]), **low["combo"]},
+                                 best["alpha_id"]: {"priority": P_LABEL[best["priority"]], "cells": best["cells"],
+                                                    "closes_cell": closing_cell(best, sub, cfg["cell_full"]), **best["combo"]}}})
     return out
 
 
@@ -404,6 +498,16 @@ def report(out: dict, order: list, n: int, rs: dict, cfg: dict, dp=None) -> str:
         L.append("\n【排隊中，明天以後】")
         for d in order[n:n + 5]:
             L.append(f"  {d['alpha_id']}  {P_LABEL[d['priority']]}  分數 {d['score']:.2f}")
+    shown = [d for d in order[:n + 5] if d.get("combo")]
+    if shown:
+        L.append("\n【combo 影響】（過去三個月同 region/delay 已繳的 alpha 等權組合，最近兩年 Sharpe；近似 Final Factor 的算法）")
+        for d in shown:
+            c = d["combo"]
+            if c.get("delta") is None:
+                L.append(f"  {d['alpha_id']}  {c.get('scope', '')}：過去三個月這區沒有已繳的，無法比較")
+            else:
+                L.append(f"  {d['alpha_id']}  {c.get('scope', '')}：combo {c['n_book']} 支，Sharpe {c['sharpe_before']:.2f} → "
+                         f"{c['sharpe_after']:.2f}（{c['delta']:+.2f}）")
     hold = [d for d in stock if d["priority"] == P_HOLD]
     if hold:
         L.append("\n【先留著（暫不繳）】" + "、".join(d["alpha_id"] for d in hold))
@@ -440,11 +544,14 @@ def main(argv=None):
     cfg = merge(DEFAULT_CONFIG, load_json(Path(a.config), default={}))
     pyr, cands, pair, after = load_data(Path(a.data), cfg)
     out = plan(pyr, cands, pair, after, cfg, a.today)
+    for c in cands:
+        if c.get("combo") and c["alpha_id"] in out:
+            out[c["alpha_id"]]["combo"] = c["combo"]
     order = rank(out, pyr, cfg)
     stock = sum(d.get("admission") in IN_STOCK for d in out.values())
     n = how_many(stock, len(order), cfg)
     rs = research(out, pyr, cfg)
-    dp = decision_points(order, n, pair, cfg)
+    dp = decision_points(order, n, pair, cfg, pyr)
     if a.json:
         print(json.dumps({"decisions": out, "order": [d["alpha_id"] for d in order], "submit_today": n,
                           "research": rs, "decision_points": dp}, ensure_ascii=False, indent=1))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """dataset 筆記：把「這個 dataset 要怎麼處理」記下來，安檢門檢查時會自動提醒。
 
-12/01 Office Hour 的建議：資料清理的邏輯要以 dataset 為單位記錄——同一家資料商在同一個 dataset 的處理方式通常一致。
+借用 12/01 Office Hour 給 Alpha Tailor 的建議：資料清洗以 dataset 為單位，過去好用的處理方式記下來、下次直接援引。
 筆記由 agent 依模擬結果自己寫（附依據），下次產生 expression 前先讀。
 
     python notes.py add other553 "欄位多是 VECTOR，先 vec_avg" --evidence "11/04 一批被擋" --file catalog/dataset_notes.json

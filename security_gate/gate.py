@@ -255,7 +255,7 @@ def note_field_problems(fields_used, catalog, notes):
 
 
 def structure_problems(expr, catalog, assigned=()):
-    """v1.1 結構檢查（12/01 Office Hour：用運算子知識讓 expression 有正式結構，不只是語法正確）。
+    """v1.1 結構檢查（借用 12/01 Office Hour 給 Alpha Tailor 的建議：用運算子知識讓 expression 有正式結構）。
     只擋「一定錯」的：回看天數 d 放了欄位或小數／負數、group 參數放了一般數值欄位。
     變數（x = …）和其他呼叫的回傳值無法判斷型別，不擋。"""
     problems = []
@@ -318,7 +318,7 @@ def suggest_fields(name, catalog, n=3):
 
 
 def load_notes(path):
-    """dataset 筆記（12/01 Office Hour：資料清理邏輯要以 dataset 為單位記錄）。
+    """dataset 筆記（借用 12/01 Office Hour 給 Alpha Tailor 的建議：資料清洗以 dataset 為單位記錄）。
     {"dataset_id": [{"note": "...", "evidence": "...", "added": "YYYY-MM-DD"}]}；沒有檔案就是空的。"""
     data = _load(path) if path else None
     return data if isinstance(data, dict) else {}

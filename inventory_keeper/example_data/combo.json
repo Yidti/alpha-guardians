@@ -1,0 +1,266 @@
+{
+ "cand01": {
+  "n_book": 1,
+  "sharpe_before": 2.184,
+  "sharpe_after": 2.91,
+  "delta": 0.726,
+  "days": 504,
+  "scope": "GBR/D1"
+ },
+ "cand02": {
+  "n_book": 1,
+  "sharpe_before": 2.184,
+  "sharpe_after": 2.775,
+  "delta": 0.591,
+  "days": 504,
+  "scope": "GBR/D1"
+ },
+ "cand03": {
+  "n_book": 18,
+  "sharpe_before": 4.793,
+  "sharpe_after": 4.848,
+  "delta": 0.054,
+  "days": 504,
+  "scope": "EUR/D1"
+ },
+ "cand04": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 7.013,
+  "delta": 0.155,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand05": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.913,
+  "delta": 0.055,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand06": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.872,
+  "delta": 0.014,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand07": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.996,
+  "delta": 0.138,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand08": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.906,
+  "delta": 0.049,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand09": {
+  "n_book": 4,
+  "sharpe_before": 4.601,
+  "sharpe_after": 3.946,
+  "delta": -0.655,
+  "days": 504,
+  "scope": "ASI/D1"
+ },
+ "cand10": {
+  "n_book": 18,
+  "sharpe_before": 4.793,
+  "sharpe_after": 4.834,
+  "delta": 0.04,
+  "days": 504,
+  "scope": "EUR/D1"
+ },
+ "cand11": {
+  "n_book": 4,
+  "sharpe_before": 4.601,
+  "sharpe_after": 4.832,
+  "delta": 0.231,
+  "days": 504,
+  "scope": "ASI/D1"
+ },
+ "cand12": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.914,
+  "delta": 0.057,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand13": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.924,
+  "delta": 0.066,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand14": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.948,
+  "delta": 0.09,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand15": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.897,
+  "delta": 0.04,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand16": {
+  "n_book": 4,
+  "sharpe_before": 4.601,
+  "sharpe_after": 4.735,
+  "delta": 0.134,
+  "days": 504,
+  "scope": "ASI/D1"
+ },
+ "cand17": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.956,
+  "delta": 0.099,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand18": {
+  "n_book": 4,
+  "sharpe_before": 4.601,
+  "sharpe_after": 4.595,
+  "delta": -0.006,
+  "days": 504,
+  "scope": "ASI/D1"
+ },
+ "cand19": {
+  "n_book": 4,
+  "sharpe_before": 4.601,
+  "sharpe_after": 4.75,
+  "delta": 0.149,
+  "days": 504,
+  "scope": "ASI/D1"
+ },
+ "cand20": {
+  "n_book": 22,
+  "sharpe_before": 4.71,
+  "sharpe_after": 4.783,
+  "delta": 0.073,
+  "days": 504,
+  "scope": "GLB/D1"
+ },
+ "cand21": {
+  "n_book": 22,
+  "sharpe_before": 4.71,
+  "sharpe_after": 4.828,
+  "delta": 0.119,
+  "days": 504,
+  "scope": "GLB/D1"
+ },
+ "cand22": {
+  "n_book": 18,
+  "sharpe_before": 4.793,
+  "sharpe_after": 4.869,
+  "delta": 0.076,
+  "days": 504,
+  "scope": "EUR/D1"
+ },
+ "cand23": {
+  "n_book": 22,
+  "sharpe_before": 4.71,
+  "sharpe_after": 4.747,
+  "delta": 0.037,
+  "days": 504,
+  "scope": "GLB/D1"
+ },
+ "cand24": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.905,
+  "delta": 0.047,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand25": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 7.005,
+  "delta": 0.147,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand26": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.905,
+  "delta": 0.048,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand27": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.906,
+  "delta": 0.049,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand28": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.837,
+  "delta": -0.021,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand29": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.865,
+  "delta": 0.007,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand30": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.899,
+  "delta": 0.041,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand31": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.897,
+  "delta": 0.039,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand32": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 7.019,
+  "delta": 0.162,
+  "days": 504,
+  "scope": "USA/D1"
+ },
+ "cand33": {
+  "n_book": 38,
+  "sharpe_before": 6.857,
+  "sharpe_after": 6.944,
+  "delta": 0.086,
+  "days": 504,
+  "scope": "USA/D1"
+ }
+}

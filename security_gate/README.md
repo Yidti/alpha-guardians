@@ -8,15 +8,18 @@
 - 只用 Python 標準函式庫，`gate.py` 離線執行，不呼叫 simulation API。
 - `catalog_export.py` 只做唯讀 GET，抓你帳號看得到的欄位與運算子清單。
 
-## v1.1 新增（2026-12-07，依 12/01 Office Hour 的建議）
+## v1.1／v1.2 改了什麼（2026-12-07，對照 12/01 Office Hour）
 
-12/01 Office Hour 投影片把安檢門列為 Honorable Mention，並提醒三件事；v1.1 逐一對應：
+12/01 Office Hour 講到這個 agent 的原話重點（依錄音逐字稿）：**AI 產生的 expression 常常跑不動，需要一個 gate 擋下來；
+這些都是很明確的規則，「用 script 去做比較好」，加 agent 去解釋也可以，但要留意 token 的使用效率。**
 
-| Office Hour 的提醒 | v1.1 怎麼做 |
+所以安檢門的原則是：**判斷全部由 script 做，AI 只在 BLOCKED 時才出場修正**，而且只讀 script 給的那幾行，不讀整份清單。
+
+| 改了什麼 | 為什麼 |
 |---|---|
-| 運用運算子知識，讓 expression **有正式結構，不只是語法正確** | **結構檢查**：讀運算子定義裡每個參數的角色（`d`＝回看天數、`group`＝分組），擋「天數寫成 0／小數／欄位」、「分組參數放了數值欄位」、「densify 放了數值」；連 `x = …` 變數也會判斷型別 |
-| 資料清理邏輯要**以 dataset 為單位記錄** | **dataset 筆記**（`dataset_notes.json`＋`notes.py`）：agent 依模擬結果把「這個 dataset 要怎麼處理」記下來（附依據），安檢門檢查時自動帶出；標成 `block` 的欄位直接擋 |
-| Agent 要**依資料做決策**，能被固定 script 取代就不符合比賽訴求 | **修正建議**：欄位不存在時，從清單找出最像的 3 個（同 dataset 優先），讓 agent 自己挑一個改好再重檢，形成「產生→檢查→修正→記筆記」的循環 |
+| **修正建議**：欄位不存在時，script 從清單找出最像的 3 個（同 dataset 優先） | AI 修正時只要在 3 個裡挑，不用自己翻幾萬個欄位的清單，省 token |
+| **結構檢查**：讀運算子定義裡每個參數的角色（`d`＝回看天數、`group`＝分組），擋「天數寫成 0／小數／欄位」、「分組參數放了數值」、「densify 放了數值」；連 `x = …` 變數也會判斷型別 | 同一場 Office Hour 給另一個作品（Alpha Tailor）的建議是「用運算子知識讓 expression 有正式結構」；這些規則一樣能用 script 判斷，就放進安檢門。拿平台真的回錯的表達式實測有效（見下表） |
+| **dataset 筆記**（`dataset_notes.json`＋`notes.py`）：依模擬結果把「這個 dataset 要怎麼處理」記下來（附依據），檢查時自動帶出；標成 `block` 的欄位直接擋 | 也是給 Alpha Tailor 的建議：「資料清洗是以 dataset 為單位的，過去好用的處理方式記下來，下次直接援引」 |
 
 另外同步了作者正式系統 11/25～12/01 新增的規則：GLB 重運算（不用 `ts_regression`、窗口 ≤120、最多 4 條腿）、Power Pool 上限提醒（≤8 operator／≤3 欄位）、ASI 不建議 STATISTICAL；也修了效能（同一份清單只讀一次，3,000 條從約 70 分鐘變 6 秒）。
 
@@ -124,6 +127,7 @@ python notes.py list --file catalog/dataset_notes.json
    - window_not_number／group_not_group_field／wrong_arity：照原因改結構，改好重跑。
    - vector_without_vec_op：依題意選 vec_avg／vec_sum／vec_max…包起來。
    修到 PASS 才交出去；每次修改都寫出「改了什麼、為什麼」。
+   省 token：判斷交給 gate.py，PASS 的不用你看；只讀 BLOCKED 那幾行和「最像的是」，不要自己去翻整份欄位清單。
 3. 📒 dataset 筆記要照做（例如要先 vec_avg、這個 dataset 別用）。
 4. 模擬結果回來後，發現某個 dataset 的處理規律（一定要 backfill、某欄位資料太短、整批出錯…），
    用 python notes.py add <dataset> "<規律>" --evidence "<哪一批、什麼結果>" 記下來；沒有依據不准記。
